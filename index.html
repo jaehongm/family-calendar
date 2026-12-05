@@ -33,25 +33,19 @@
         공유 링크로 연결되었습니다. 아래에서 Google 계정으로 로그인해 주세요.
       </div>
 
-      <!-- Step 1: Apps Script URL -->
-      <form id="probe-form" style="display:flex; flex-direction:column; gap:10px;">
-        <div class="field">
-          <label for="input-api-url">Apps Script 웹 앱 주소</label>
-          <div style="display:flex; gap:6px;">
-            <input id="input-api-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" required style="flex:1;" />
-            <button id="btn-probe" type="submit" class="btn btn-secondary btn-sm" style="flex-shrink:0;">확인</button>
-          </div>
-        </div>
-      </form>
+      <!-- Loading state while probing default server -->
+      <div id="probe-loading" class="hidden" style="padding:16px; border-radius:14px; background:var(--surface-muted); border:1px solid var(--border); text-align:center; font-size:13px; color:var(--text-muted);">
+        로그인 화면을 준비하는 중...
+      </div>
 
-      <!-- Step 2A: Google Sign-In Area -->
-      <div id="google-login-area" class="hidden" style="display:flex; flex-direction:column; gap:10px; align-items:center; padding:12px; border-radius:14px; background:var(--surface-muted); border:1px solid var(--border);">
-        <div style="font-size:12.5px; font-weight:700; color:var(--text); text-align:center;">허용된 가족 Google 계정으로 로그인</div>
+      <!-- Google Sign-In Area -->
+      <div id="google-login-area" class="hidden" style="display:flex; flex-direction:column; gap:12px; align-items:center; padding:16px 14px; border-radius:16px; background:var(--surface-muted); border:1px solid var(--border);">
+        <div style="font-size:13px; font-weight:700; color:var(--text); text-align:center;">허용된 가족 Google 계정으로 로그인</div>
         <div id="google-btn-slot" style="width:100%; display:flex; justify-content:center; min-height:44px;"></div>
         <div id="google-login-status" class="hidden" style="font-size:12px; color:var(--text-muted);">Google 계정 확인 중...</div>
       </div>
 
-      <!-- Step 2B: Optional PIN Fallback (shown only if ACCESS_PIN is enabled on server) -->
+      <!-- Optional PIN Fallback (shown only if ACCESS_PIN is enabled on server) -->
       <form id="pin-form" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
         <div class="field">
           <label for="input-pin">가족 암호 로그인 (선택)</label>
@@ -62,11 +56,19 @@
 
       <div id="connect-error" class="error-msg hidden"></div>
 
-      <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted); font-size:12px;">
-        <div style="flex:1; height:1px; background:var(--border);"></div>
-        <span>또는</span>
-        <div style="flex:1; height:1px; background:var(--border);"></div>
-      </div>
+      <!-- Collapsible Advanced Server URL (auto-filled with default) -->
+      <details id="server-url-details" style="font-size:12px; color:var(--text-muted);">
+        <summary style="cursor:pointer; user-select:none; padding:4px 0;">다른 Apps Script 서버 주소 사용</summary>
+        <form id="probe-form" style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+          <div class="field">
+            <label for="input-api-url">Apps Script 웹 앱 주소</label>
+            <div style="display:flex; gap:6px;">
+              <input id="input-api-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" required style="flex:1; font-size:13px;" />
+              <button id="btn-probe" type="submit" class="btn btn-secondary btn-sm" style="flex-shrink:0;">확인</button>
+            </div>
+          </div>
+        </form>
+      </details>
 
       <button id="btn-demo" type="button" class="btn btn-secondary">샘플 일정으로 먼저 둘러보기 (데모)</button>
     </div>

@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const DEFAULT_API_URL = "https://script.google.com/macros/s/AKfycbw95ye7t5avFSxJUw8C78rhTjAah1N_JijDhIRRxvOGRgFsqu8x2Ku7Sh8XRjFGpIlB/exec";
+
   const STORAGE = {
     CONFIG: "fcal_config_v1",
     PREFS: "fcal_prefs_v1",
@@ -1092,7 +1094,9 @@
   $("btn-copy-share").addEventListener("click", async () => {
     if (!state.config?.apiUrl) return;
     const baseUrl = window.location.origin + window.location.pathname;
-    const shareUrl = `${baseUrl}#url=${encodeURIComponent(state.config.apiUrl)}`;
+    const shareUrl = state.config.apiUrl === DEFAULT_API_URL
+      ? baseUrl
+      : `${baseUrl}#url=${encodeURIComponent(state.config.apiUrl)}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       showToast("공유 링크 복사 완료 (가족 Google 계정으로 바로 로그인 가능)");
@@ -1103,7 +1107,7 @@
 
   $("btn-disconnect").addEventListener("click", () => {
     closeSheet("settings-sheet");
-    const prevUrl = state.config?.apiUrl || "";
+    const prevUrl = state.config?.apiUrl || DEFAULT_API_URL;
     saveStoredConfig(null);
     showConnectScreen(prevUrl, false);
   });
@@ -1330,8 +1334,12 @@
     if (!cleanUrl) return;
     activeProbeUrl = cleanUrl;
     const errEl = $("connect-error");
+    const loadingEl = $("probe-loading");
     const btn = $("btn-probe");
     errEl.classList.add("hidden");
+    loadingEl.classList.remove("hidden");
+    $("google-login-area").classList.add("hidden");
+    $("pin-form").classList.add("hidden");
     btn.disabled = true;
     btn.textContent = "확인 중";
 
@@ -1339,6 +1347,7 @@
       const cfg = await apiCall({ action: "publicConfig" }, { apiUrl: cleanUrl, mode: "live" });
       if (activeProbeUrl !== cleanUrl) return;
 
+      loadingEl.classList.add("hidden");
       const hasGoogle = Boolean(cfg.googleClientId);
       const hasPin = Boolean(cfg.pinEnabled);
 
@@ -1355,6 +1364,7 @@
         errEl.classList.remove("hidden");
       }
     } catch (err) {
+      loadingEl.classList.add("hidden");
       $("google-login-area").classList.add("hidden");
       $("pin-form").classList.add("hidden");
       errEl.textContent = err.message || "웹 앱 주소에 연결할 수 없습니다. 배포 설정을 확인해 주세요.";
@@ -1372,7 +1382,7 @@
 
   $("pin-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const apiUrl = $("input-api-url").value.trim();
+    const apiUrl = $("input-api-url").value.trim() || DEFAULT_API_URL;
     const pin = $("input-pin").value.trim();
     const errEl = $("connect-error");
     const btn = $("btn-pin-login");
@@ -1426,7 +1436,8 @@
       state.config = stored;
       enterMainApp();
     } else {
-      showConnectScreen(shareUrl || (stored && stored.apiUrl) || "", Boolean(shareUrl));
+      const targetUrl = shareUrl || (stored && stored.apiUrl) || DEFAULT_API_URL;
+      showConnectScreen(targetUrl, Boolean(shareUrl));
     }
 
     if ("serviceWorker" in navigator) {
