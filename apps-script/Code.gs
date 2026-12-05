@@ -1,23 +1,30 @@
 /**
- * Family Calendar - Google Apps Script Backend
+ * Family Calendar - Google Apps Script Backend (Google Sign-In + 90-day Session Token)
  *
  * [Script Properties 설정 (프로젝트 설정 → 스크립트 속성)]
- *   CALENDAR_ID : 연동할 Google Calendar ID (예: family...@group.calendar.google.com 또는 primary)
- *   ACCESS_PIN  : 가족 공용 접속 암호 (예: 8자리 이상 영문+숫자 권장)
+ *   CALENDAR_ID      : 연동할 Google Calendar ID (예: family...@group.calendar.google.com 또는 primary)
+ *   GOOGLE_CLIENT_ID : Google Cloud OAuth 2.0 웹 클라이언트 ID (xxx.apps.googleusercontent.com)
+ *   ALLOWED_EMAILS   : 접속 허용 Google 이메일 (쉼표 구분, 예: user1@gmail.com,user2@gmail.com)
+ *   ACCESS_PIN       : (선택) 암호 로그인도 함께 쓸 경우에만 설정
+ *   SESSION_SECRET   : (자동 생성) 최초 로그인 시 자동 발급되어 저장됩니다
  *
  * [웹 앱 배포 설정 (배포 → 새 배포 → 웹 앱)]
  *   다음 사용자 권한으로 실행 : 나 (본인 Google 계정)
- *   액세스 권한이 있는 사용자 : 모든 사용자 (앱 내부에서 ACCESS_PIN 검증)
+ *   액세스 권한이 있는 사용자 : 모든 사용자 (내부에서 Google ID 토큰 + ALLOWED_EMAILS 검증)
  */
 
 var DISPLAY_TZ = "Asia/Seoul";
+var SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 var TAG_REGEX = /(?:^|\n)#cal-tag:([a-z0-9_-]+)\s*$/i;
 
 function doGet() {
+  var props = PropertiesService.getScriptProperties();
   return jsonResponse({
     ok: true,
     service: "family-calendar-api",
-    version: "1.0.0"
+    version: "2.0.0",
+    googleClientId: (props.getProperty("GOOGLE_CLIENT_ID") || "").trim(),
+    pinEnabled: Boolean((props.getProperty("ACCESS_PIN") || "").trim())
   });
 }
 
@@ -25,25 +32,46 @@ function doPost(e) {
   try {
     var raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
     var body = JSON.parse(raw);
-
+    var action = body.action || "list";
     var props = PropertiesService.getScriptProperties();
-    var expectedPin = props.getProperty("ACCESS_PIN");
-    var calendarId = props.getProperty("CALENDAR_ID") || "primary";
 
-    if (!expectedPin) {
+    // 1) Public config lookup (returns only OAuth Client ID & auth modes, zero private data)
+    if (action === "publicConfig") {
       return jsonResponse({
-        ok: false,
-        error: "server_not_configured",
-        message: "Apps Script 스크립트 속성에 ACCESS_PIN이 설정되지 않았습니다."
+        ok: true,
+        googleClientId: (props.getProperty("GOOGLE_CLIENT_ID") || "").trim(),
+        pinEnabled: Boolean((props.getProperty("ACCESS_PIN") || "").trim())
       });
     }
 
-    if (!constantTimeEqual(String(body.pin || ""), String(expectedPin))) {
+    var calendarId = (props.getProperty("CALENDAR_ID") || "primary").trim();
+
+    // 2) Google ID Token login -> verify via Google tokeninfo + ALLOWED_EMAILS -> issue 90-day session token
+    if (action === "googleLogin") {
+      var loginResult = handleGoogleLogin(props, String(body.idToken || ""));
+      var loginCal = CalendarApp.getCalendarById(calendarId);
+      if (!loginCal) {
+        return jsonResponse({
+          ok: false,
+          error: "calendar_not_found",
+          message: "CALENDAR_ID에 해당하는 캘린더를 찾을 수 없습니다."
+        });
+      }
       return jsonResponse({
-        ok: false,
-        error: "unauthorized",
-        message: "암호가 올바르지 않습니다."
+        ok: true,
+        sessionToken: loginResult.sessionToken,
+        email: loginResult.email,
+        name: loginResult.name,
+        expiresAt: loginResult.expiresAt,
+        calendarName: loginCal.getName(),
+        categories: loadCategories(props)
       });
+    }
+
+    // 3) Authenticate all other actions via 90-day sessionToken OR optional ACCESS_PIN
+    var authUser = authenticateRequest(props, body);
+    if (!authUser.ok) {
+      return jsonResponse(authUser);
     }
 
     var cal = CalendarApp.getCalendarById(calendarId);
@@ -55,11 +83,10 @@ function doPost(e) {
       });
     }
 
-    var action = body.action || "list";
-
     if (action === "ping") {
       return jsonResponse({
         ok: true,
+        email: authUser.email || "",
         calendarName: cal.getName(),
         categories: loadCategories(props)
       });
@@ -67,7 +94,7 @@ function doPost(e) {
 
     if (action === "list") {
       var year = Number(body.year);
-      var month = Number(body.month); // 1-12
+      var month = Number(body.month);
       if (!year || !month || month < 1 || month > 12) {
         return jsonResponse({ ok: false, error: "invalid_month" });
       }
@@ -125,13 +152,165 @@ function doPost(e) {
   }
 }
 
+/* ==================== Auth & Session Helpers ==================== */
+
+function handleGoogleLogin(props, idToken) {
+  var clientId = (props.getProperty("GOOGLE_CLIENT_ID") || "").trim();
+  var allowed = parseAllowedEmails(props.getProperty("ALLOWED_EMAILS") || "");
+
+  if (!clientId) {
+    throw new Error("Apps Script 스크립트 속성에 GOOGLE_CLIENT_ID가 설정되지 않았습니다.");
+  }
+  if (allowed.length === 0) {
+    throw new Error("Apps Script 스크립트 속성에 ALLOWED_EMAILS가 설정되지 않았습니다.");
+  }
+  if (!idToken) {
+    throw new Error("Google 로그인 토큰이 비어 있습니다.");
+  }
+
+  var resp = UrlFetchApp.fetch(
+    "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(idToken),
+    { muteHttpExceptions: true }
+  );
+  if (resp.getResponseCode() !== 200) {
+    throw new Error("Google 로그인 토큰 검증에 실패했습니다. 다시 시도해 주세요.");
+  }
+
+  var info = JSON.parse(resp.getContentText());
+  var verified = info.email_verified === true || info.email_verified === "true";
+  var email = String(info.email || "").trim().toLowerCase();
+  var expMs = Number(info.exp || 0) * 1000;
+
+  if (String(info.aud || "").trim() !== clientId) {
+    throw new Error("허용되지 않은 OAuth 클라이언트 토큰입니다.");
+  }
+  if (!verified || !email) {
+    throw new Error("인증된 이메일 정보를 확인할 수 없습니다.");
+  }
+  if (expMs <= Date.now()) {
+    throw new Error("만료된 로그인 토큰입니다. 다시 로그인해 주세요.");
+  }
+  if (allowed.indexOf(email) === -1) {
+    throw new Error("허용되지 않은 Google 계정입니다 (" + email + ").");
+  }
+
+  var secret = getOrCreateSessionSecret(props);
+  var expiresAt = Date.now() + SESSION_TTL_MS;
+  var sessionToken = issueSessionToken(email, expiresAt, secret);
+
+  return {
+    sessionToken: sessionToken,
+    email: email,
+    name: String(info.name || email),
+    expiresAt: new Date(expiresAt).toISOString()
+  };
+}
+
+function authenticateRequest(props, body) {
+  // Prefer signed sessionToken from Google Sign-In
+  var token = String(body.sessionToken || "").trim();
+  if (token) {
+    var secret = props.getProperty("SESSION_SECRET") || "";
+    var allowed = parseAllowedEmails(props.getProperty("ALLOWED_EMAILS") || "");
+    var verified = verifySessionToken(token, secret, allowed);
+    if (verified.ok) return verified;
+    return {
+      ok: false,
+      error: "session_expired",
+      message: verified.message || "세션이 만료되었습니다. Google 계정으로 다시 로그인해 주세요."
+    };
+  }
+
+  // Optional fallback: ACCESS_PIN (only if configured in Script Properties)
+  var expectedPin = (props.getProperty("ACCESS_PIN") || "").trim();
+  if (expectedPin && body.pin) {
+    if (constantTimeEqual(String(body.pin), expectedPin)) {
+      return { ok: true, email: "" };
+    }
+    return { ok: false, error: "unauthorized", message: "암호가 올바르지 않습니다." };
+  }
+
+  return {
+    ok: false,
+    error: "session_expired",
+    message: "로그인이 필요합니다. Google 계정으로 로그인해 주세요."
+  };
+}
+
+function getOrCreateSessionSecret(props) {
+  var secret = props.getProperty("SESSION_SECRET");
+  if (!secret) {
+    secret = Utilities.getUuid() + "-" + Utilities.getUuid();
+    props.setProperty("SESSION_SECRET", secret);
+  }
+  return secret;
+}
+
+function issueSessionToken(email, expMs, secret) {
+  var payloadJson = JSON.stringify({ email: email, exp: expMs });
+  var payloadB64 = base64UrlEncode(Utilities.newBlob(payloadJson).getBytes());
+  var sigBytes = Utilities.computeHmacSha256Signature(payloadB64, secret);
+  var sigB64 = base64UrlEncode(sigBytes);
+  return payloadB64 + "." + sigB64;
+}
+
+function verifySessionToken(token, secret, allowedEmails) {
+  if (!secret) return { ok: false, message: "세션 키가 초기화되지 않았습니다." };
+  var parts = token.split(".");
+  if (parts.length !== 2) return { ok: false, message: "유효하지 않은 세션 토큰입니다." };
+
+  var payloadB64 = parts[0];
+  var sigB64 = parts[1];
+  var expectedSig = base64UrlEncode(Utilities.computeHmacSha256Signature(payloadB64, secret));
+  if (!constantTimeEqual(sigB64, expectedSig)) {
+    return { ok: false, message: "세션 서명이 일치하지 않습니다." };
+  }
+
+  var payload;
+  try {
+    var decoded = Utilities.newBlob(base64UrlDecode(payloadB64)).getDataAsString();
+    payload = JSON.parse(decoded);
+  } catch (_) {
+    return { ok: false, message: "세션 파싱 오류입니다." };
+  }
+
+  if (!payload || !payload.email || Number(payload.exp || 0) <= Date.now()) {
+    return { ok: false, message: "로그인 세션이 만료되었습니다." };
+  }
+
+  var email = String(payload.email).trim().toLowerCase();
+  if (allowedEmails.length > 0 && allowedEmails.indexOf(email) === -1) {
+    return { ok: false, message: "접근 권한이 해제된 계정입니다." };
+  }
+
+  return { ok: true, email: email };
+}
+
+function parseAllowedEmails(raw) {
+  return String(raw || "")
+    .split(",")
+    .map(function (s) { return s.trim().toLowerCase(); })
+    .filter(Boolean);
+}
+
+function base64UrlEncode(bytes) {
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, "");
+}
+
+function base64UrlDecode(str) {
+  var padded = str;
+  while (padded.length % 4 !== 0) padded += "=";
+  return Utilities.base64DecodeWebSafe(padded);
+}
+
+/* ==================== Calendar CRUD Helpers ==================== */
+
 function listMonthEvents(cal, year, month) {
   var scriptTz = Session.getScriptTimeZone();
   var firstDateStr = year + "-" + pad2(month) + "-01";
   var lastDay = new Date(year, month, 0).getDate();
   var lastDateStr = year + "-" + pad2(month) + "-" + pad2(lastDay);
 
-  // Pad query range by 2 days on both ends so timezone offsets never clip events
   var queryStart = new Date(year, month - 1, -1, 0, 0, 0);
   var queryEnd = new Date(year, month, 2, 23, 59, 59);
   var rawEvents = cal.getEvents(queryStart, queryEnd);
@@ -154,7 +333,6 @@ function serializeEvent(ev, scriptTz) {
     var s = ev.getAllDayStartDate();
     var e = ev.getAllDayEndDate();
     startDate = Utilities.formatDate(s, scriptTz, "yyyy-MM-dd");
-    // Google Calendar all-day end date is exclusive; convert to inclusive YYYY-MM-DD
     var eInc = new Date(e.getTime() - 12 * 3600 * 1000);
     endDate = Utilities.formatDate(eInc, scriptTz, "yyyy-MM-dd");
     if (endDate < startDate) endDate = startDate;
@@ -165,7 +343,6 @@ function serializeEvent(ev, scriptTz) {
     endDate = Utilities.formatDate(et, DISPLAY_TZ, "yyyy-MM-dd");
     startTime = Utilities.formatDate(st, DISPLAY_TZ, "HH:mm");
     endTime = Utilities.formatDate(et, DISPLAY_TZ, "HH:mm");
-    // If an event ends at 00:00 of the next day, keep endDate on startDate
     if (endTime === "00:00" && endDate > startDate) {
       var prev = new Date(et.getTime() - 60 * 1000);
       endDate = Utilities.formatDate(prev, DISPLAY_TZ, "yyyy-MM-dd");

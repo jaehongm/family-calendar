@@ -255,15 +255,22 @@
   async function apiCall(payload, overrideCfg) {
     const cfg = overrideCfg || state.config;
     if (!cfg || !cfg.apiUrl) throw new Error("연동 주소가 설정되지 않았습니다.");
+    const bodyObj = { ...payload };
+    if (cfg.sessionToken) bodyObj.sessionToken = cfg.sessionToken;
+    if (cfg.pin) bodyObj.pin = cfg.pin;
+
     const res = await fetch(cfg.apiUrl, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ ...payload, pin: cfg.pin }),
+      body: JSON.stringify(bodyObj),
       redirect: "follow"
     });
     if (!res.ok) throw new Error(`서버 응답 오류 (${res.status})`);
     const data = await res.json();
     if (!data.ok) {
+      if (data.error === "session_expired" && !overrideCfg) {
+        handleSessionExpired(data.message || "세션이 만료되었습니다. Google 계정으로 다시 로그인해 주세요.");
+      }
       throw new Error(data.message || data.error || "요청 처리에 실패했습니다.");
     }
     return data;
@@ -1011,9 +1018,10 @@
   }
 
   $("btn-settings").addEventListener("click", () => {
+    const emailPart = state.config?.email ? ` (${state.config.email})` : "";
     $("settings-conn-status").textContent = state.config?.mode === "demo"
       ? "현재 데모 모드로 실행 중입니다. Google 캘린더를 연결하려면 아래 [연결 해제 / 변경]을 눌러 주세요."
-      : `연결됨 · ${state.config?.calendarName || "Google 캘린더"}`;
+      : `연결됨 · ${state.config?.calendarName || "Google 캘린더"}${emailPart}`;
     $("btn-copy-share").classList.toggle("hidden", state.config?.mode !== "live");
     renderCategoryEditorRows(state.categories);
     $("bulk-json-input").value = "";
@@ -1087,9 +1095,9 @@
     const shareUrl = `${baseUrl}#url=${encodeURIComponent(state.config.apiUrl)}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast("공유 링크 복사 완료 (암호는 별도로 알려주세요)");
+      showToast("공유 링크 복사 완료 (가족 Google 계정으로 바로 로그인 가능)");
     } catch (_) {
-      prompt("아래 링크를 복사해 공유하세요 (암호는 포함되지 않습니다):", shareUrl);
+      prompt("아래 링크를 복사해 가족에게 공유하세요:", shareUrl);
     }
   });
 
@@ -1193,13 +1201,30 @@
     $("memo-chevron").style.transform = state.memoOpen ? "rotate(180deg)" : "";
   });
 
-  // Connect / Gate Screen Logic
-  function showConnectScreen(prefillUrl, fromShareLink) {
+  // Connect / Google Sign-In Gate Logic
+  let activeProbeUrl = "";
+
+  function handleSessionExpired(message) {
+    const prevUrl = state.config?.apiUrl || "";
+    saveStoredConfig(null);
+    showConnectScreen(prevUrl, false, message);
+  }
+
+  function showConnectScreen(prefillUrl, fromShareLink, noticeMsg) {
     mainApp.classList.add("hidden");
     connectScreen.classList.remove("hidden");
     $("connect-error").classList.add("hidden");
+    $("google-login-area").classList.add("hidden");
+    $("pin-form").classList.add("hidden");
     $("connect-hint").classList.toggle("hidden", !fromShareLink);
-    if (prefillUrl) $("input-api-url").value = prefillUrl;
+    if (noticeMsg) {
+      $("connect-error").textContent = noticeMsg;
+      $("connect-error").classList.remove("hidden");
+    }
+    if (prefillUrl) {
+      $("input-api-url").value = prefillUrl;
+      probeServer(prefillUrl);
+    }
     $("input-pin").value = "";
   }
 
@@ -1209,12 +1234,148 @@
     loadCurrentMonth(false);
   }
 
-  $("connect-form").addEventListener("submit", async (e) => {
+  function waitForGoogleGsi(timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        resolve(window.google.accounts.id);
+        return;
+      }
+      const start = Date.now();
+      const timer = setInterval(() => {
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          clearInterval(timer);
+          resolve(window.google.accounts.id);
+        } else if (Date.now() - start > timeoutMs) {
+          clearInterval(timer);
+          reject(new Error("Google 로그인 스크립트를 불러오지 못했습니다. 네트워크를 확인해 주세요."));
+        }
+      }, 120);
+    });
+  }
+
+  async function renderGoogleSignIn(clientId, apiUrl) {
+    const area = $("google-login-area");
+    const slot = $("google-btn-slot");
+    const status = $("google-login-status");
+    area.classList.remove("hidden");
+    status.classList.add("hidden");
+    slot.innerHTML = `<span style="font-size:12px; color:var(--text-muted);">Google 로그인 버튼 준비 중...</span>`;
+
+    try {
+      const gsi = await waitForGoogleGsi();
+      slot.innerHTML = "";
+      gsi.initialize({
+        client_id: clientId,
+        ux_mode: "popup",
+        callback: (resp) => handleGoogleCredential(apiUrl, resp)
+      });
+      const isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      gsi.renderButton(slot, {
+        type: "standard",
+        theme: isDark ? "filled_black" : "outline",
+        size: "large",
+        text: "signin_with",
+        shape: "pill",
+        locale: "ko",
+        width: 280
+      });
+    } catch (err) {
+      slot.innerHTML = "";
+      $("connect-error").textContent = err.message;
+      $("connect-error").classList.remove("hidden");
+    }
+  }
+
+  async function handleGoogleCredential(apiUrl, response) {
+    const errEl = $("connect-error");
+    const status = $("google-login-status");
+    errEl.classList.add("hidden");
+    if (!response || !response.credential) {
+      errEl.textContent = "Google 로그인 응답을 받지 못했습니다. 다시 시도해 주세요.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    status.textContent = "허용된 가족 계정인지 확인 중...";
+    status.classList.remove("hidden");
+
+    try {
+      const res = await apiCall(
+        { action: "googleLogin", idToken: response.credential },
+        { apiUrl, mode: "live" }
+      );
+      const newCfg = {
+        apiUrl,
+        mode: "live",
+        sessionToken: res.sessionToken,
+        email: res.email || "",
+        calendarName: res.calendarName || "가족 캘린더"
+      };
+      saveStoredConfig(newCfg);
+      if (Array.isArray(res.categories) && res.categories.length > 0) {
+        saveCategoriesCache(res.categories);
+      }
+      showToast(`${res.email || "Google 계정"}으로 로그인했습니다`);
+      enterMainApp();
+    } catch (err) {
+      errEl.textContent = err.message || "Google 로그인 인증에 실패했습니다.";
+      errEl.classList.remove("hidden");
+    } finally {
+      status.classList.add("hidden");
+    }
+  }
+
+  async function probeServer(apiUrl) {
+    const cleanUrl = String(apiUrl || "").trim();
+    if (!cleanUrl) return;
+    activeProbeUrl = cleanUrl;
+    const errEl = $("connect-error");
+    const btn = $("btn-probe");
+    errEl.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "확인 중";
+
+    try {
+      const cfg = await apiCall({ action: "publicConfig" }, { apiUrl: cleanUrl, mode: "live" });
+      if (activeProbeUrl !== cleanUrl) return;
+
+      const hasGoogle = Boolean(cfg.googleClientId);
+      const hasPin = Boolean(cfg.pinEnabled);
+
+      $("pin-form").classList.toggle("hidden", !hasPin);
+
+      if (hasGoogle) {
+        await renderGoogleSignIn(cfg.googleClientId, cleanUrl);
+      } else {
+        $("google-login-area").classList.add("hidden");
+      }
+
+      if (!hasGoogle && !hasPin) {
+        errEl.textContent = "Apps Script 스크립트 속성에 GOOGLE_CLIENT_ID 및 ALLOWED_EMAILS를 설정해 주세요.";
+        errEl.classList.remove("hidden");
+      }
+    } catch (err) {
+      $("google-login-area").classList.add("hidden");
+      $("pin-form").classList.add("hidden");
+      errEl.textContent = err.message || "웹 앱 주소에 연결할 수 없습니다. 배포 설정을 확인해 주세요.";
+      errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "확인";
+    }
+  }
+
+  $("probe-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    probeServer($("input-api-url").value);
+  });
+
+  $("pin-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const apiUrl = $("input-api-url").value.trim();
     const pin = $("input-pin").value.trim();
     const errEl = $("connect-error");
-    const btn = $("btn-connect");
+    const btn = $("btn-pin-login");
     errEl.classList.add("hidden");
 
     btn.disabled = true;
@@ -1231,16 +1392,16 @@
       showToast("가족 캘린더에 연결되었습니다");
       enterMainApp();
     } catch (err) {
-      errEl.textContent = err.message || "연결에 실패했습니다. 주소와 암호를 확인해 주세요.";
+      errEl.textContent = err.message || "연결에 실패했습니다. 암호를 확인해 주세요.";
       errEl.classList.remove("hidden");
     } finally {
       btn.disabled = false;
-      btn.textContent = "가족 캘린더 연결하기";
+      btn.textContent = "암호로 연결하기";
     }
   });
 
   $("btn-demo").addEventListener("click", () => {
-    saveStoredConfig({ apiUrl: "", pin: "", mode: "demo", calendarName: "가족 캘린더" });
+    saveStoredConfig({ apiUrl: "", mode: "demo", calendarName: "가족 캘린더" });
     enterMainApp();
   });
 
@@ -1257,13 +1418,15 @@
     }
 
     const stored = loadStoredConfig();
-    if (shareUrl && (!stored || stored.mode !== "live" || stored.apiUrl !== shareUrl)) {
+    const hasValidLiveAuth = Boolean(stored && stored.mode === "live" && stored.apiUrl && (stored.sessionToken || stored.pin));
+
+    if (shareUrl && (!hasValidLiveAuth || stored.apiUrl !== shareUrl)) {
       showConnectScreen(shareUrl, true);
-    } else if (stored && (stored.mode === "demo" || (stored.apiUrl && stored.pin))) {
+    } else if (stored && (stored.mode === "demo" || hasValidLiveAuth)) {
       state.config = stored;
       enterMainApp();
     } else {
-      showConnectScreen(shareUrl, Boolean(shareUrl));
+      showConnectScreen(shareUrl || (stored && stored.apiUrl) || "", Boolean(shareUrl));
     }
 
     if ("serviceWorker" in navigator) {

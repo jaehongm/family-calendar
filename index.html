@@ -14,36 +14,53 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 
-  <!-- 1. Connect / Lock Gate Screen -->
+  <!-- 1. Connect / Google Sign-In Gate Screen -->
   <section id="connect-screen" class="connect-wrap hidden">
     <div class="connect-card">
       <div style="display:flex; align-items:center; gap:12px;">
         <img src="icons/icon-192.png" alt="가족 캘린더" class="connect-logo" />
         <div>
           <h1 class="connect-title">가족 캘린더</h1>
-          <p class="connect-sub">Google 캘린더와 실시간 연동되는<br />잘림 없는 우리 가족 달력</p>
+          <p class="connect-sub">Google 계정으로 안전하게 로그인하는<br />잘림 없는 우리 가족 달력</p>
         </div>
       </div>
 
       <div id="connect-hint" class="hidden" style="padding:10px 12px; border-radius:12px; background:var(--surface-muted); border:1px solid var(--border); font-size:12.5px; color:var(--text);">
-        공유 링크에서 연동 주소가 자동으로 채워졌습니다. 가족 암호만 입력해 주세요.
+        공유 링크로 연결되었습니다. 아래에서 Google 계정으로 로그인해 주세요.
       </div>
 
-      <form id="connect-form" style="display:flex; flex-direction:column; gap:12px;">
+      <!-- Step 1: Apps Script URL -->
+      <form id="probe-form" style="display:flex; flex-direction:column; gap:10px;">
         <div class="field">
           <label for="input-api-url">Apps Script 웹 앱 주소</label>
-          <input id="input-api-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" required />
+          <div style="display:flex; gap:6px;">
+            <input id="input-api-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" required style="flex:1;" />
+            <button id="btn-probe" type="submit" class="btn btn-secondary btn-sm" style="flex-shrink:0;">확인</button>
+          </div>
         </div>
+      </form>
+
+      <!-- Step 2A: Google Sign-In Area -->
+      <div id="google-login-area" class="hidden" style="display:flex; flex-direction:column; gap:10px; align-items:center; padding:12px; border-radius:14px; background:var(--surface-muted); border:1px solid var(--border);">
+        <div style="font-size:12.5px; font-weight:700; color:var(--text); text-align:center;">허용된 가족 Google 계정으로 로그인</div>
+        <div id="google-btn-slot" style="width:100%; display:flex; justify-content:center; min-height:44px;"></div>
+        <div id="google-login-status" class="hidden" style="font-size:12px; color:var(--text-muted);">Google 계정 확인 중...</div>
+      </div>
+
+      <!-- Step 2B: Optional PIN Fallback (shown only if ACCESS_PIN is enabled on server) -->
+      <form id="pin-form" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
         <div class="field">
-          <label for="input-pin">가족 암호</label>
+          <label for="input-pin">가족 암호 로그인 (선택)</label>
           <input id="input-pin" class="input" type="password" placeholder="설정한 가족 암호 입력" autocomplete="current-password" required />
         </div>
-        <div id="connect-error" class="error-msg hidden"></div>
-        <button id="btn-connect" type="submit" class="btn btn-primary">가족 캘린더 연결하기</button>
+        <button id="btn-pin-login" type="submit" class="btn btn-primary">암호로 연결하기</button>
       </form>
+
+      <div id="connect-error" class="error-msg hidden"></div>
 
       <div style="display:flex; align-items:center; gap:10px; color:var(--text-muted); font-size:12px;">
         <div style="flex:1; height:1px; background:var(--border);"></div>

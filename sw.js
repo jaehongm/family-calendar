@@ -1,4 +1,4 @@
-const CACHE_NAME = "family-cal-v1";
+const CACHE_NAME = "family-cal-v2";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
