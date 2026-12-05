@@ -364,7 +364,8 @@
 
   function setLoading(flag) {
     state.loading = flag;
-    $("refresh-icon").classList.toggle("spin", flag);
+    const dot = $("sync-dot");
+    if (dot) dot.classList.toggle("hidden", !flag);
   }
 
   // Horizontal scroll sync
@@ -394,11 +395,11 @@
   // Rendering
   function renderHeader() {
     $("month-title").textContent = `${state.year}년 ${state.month}월`;
-    $("cal-name-label").textContent = state.config?.calendarName || "가족 캘린더";
     $("demo-badge").classList.toggle("hidden", state.config?.mode !== "demo");
     $("memo-month-label").textContent = `${state.month}월 메모`;
     appShell.classList.toggle("font-large", state.largeFont);
-    $("btn-font").textContent = state.largeFont ? "가-" : "가+";
+    $("btn-font-normal").classList.toggle("is-active", !state.largeFont);
+    $("btn-font-large").classList.toggle("is-active", state.largeFont);
   }
 
   function renderFilters() {
@@ -451,7 +452,7 @@
     calendarWeeks.style.minWidth = w;
     $("view-month").classList.toggle("density-fit", state.density === "fit");
 
-    document.querySelectorAll(".density-btn").forEach(btn => {
+    document.querySelectorAll("[data-density]").forEach(btn => {
       btn.classList.toggle("is-active", btn.dataset.density === state.density);
     });
 
@@ -1147,19 +1148,29 @@
     });
   });
 
-  $("btn-font").addEventListener("click", () => {
-    state.largeFont = !state.largeFont;
+  $("btn-font-normal").addEventListener("click", () => {
+    state.largeFont = false;
     savePrefs();
     render();
   });
 
-  $("btn-refresh").addEventListener("click", () => loadCurrentMonth(true));
+  $("btn-font-large").addEventListener("click", () => {
+    state.largeFont = true;
+    savePrefs();
+    render();
+  });
+
+  $("btn-month-sync").addEventListener("click", () => loadCurrentMonth(true));
+  $("btn-settings-sync").addEventListener("click", async () => {
+    closeSheet("settings-sheet");
+    await loadCurrentMonth(true);
+  });
   $("btn-fab-add").addEventListener("click", () => openEventForm(null));
 
   $("tab-month").addEventListener("click", () => { state.view = "month"; savePrefs(); render(); });
   $("tab-list").addEventListener("click", () => { state.view = "list"; savePrefs(); render(); });
 
-  document.querySelectorAll(".density-btn").forEach(btn => {
+  document.querySelectorAll("[data-density]").forEach(btn => {
     btn.addEventListener("click", () => {
       state.density = btn.dataset.density;
       savePrefs();

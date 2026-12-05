@@ -82,32 +82,26 @@
       <header class="app-header">
         <div class="header-top">
           <div class="month-nav">
-            <button id="btn-prev-month" class="icon-btn" aria-label="이전 달">
-              <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+            <button id="btn-prev-month" class="nav-arrow" aria-label="이전 달" type="button">
+              <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
             </button>
-            <div class="month-title-wrap">
-              <div class="cal-subtitle">
-                <span id="cal-name-label">가족 캘린더</span>
-                <span id="demo-badge" class="hidden" style="color:var(--accent-red); font-weight:800;">· 데모</span>
-              </div>
-              <h1 id="month-title" class="month-title">2026년 12월</h1>
-            </div>
-            <button id="btn-next-month" class="icon-btn" aria-label="다음 달">
-              <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+            <button id="btn-month-sync" class="month-title-btn" type="button" title="눌러서 최신 일정 동기화">
+              <span id="month-title" class="month-title">2026년 12월</span>
+              <span id="demo-badge" class="demo-pill hidden">데모</span>
+              <span id="sync-dot" class="sync-dot hidden" aria-label="동기화 중"></span>
+            </button>
+            <button id="btn-next-month" class="nav-arrow" aria-label="다음 달" type="button">
+              <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
             </button>
           </div>
 
           <div class="header-actions">
-            <button id="btn-today" class="pill-mini">오늘</button>
-            <button id="btn-font" class="pill-mini" title="글자 크기 전환">가+</button>
-            <button id="btn-search-toggle" class="icon-btn" aria-label="검색" title="일정 검색">
-              <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
+            <button id="btn-today" class="pill-mini" type="button">오늘</button>
+            <button id="btn-search-toggle" class="icon-btn" aria-label="검색" title="일정 검색" type="button">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
             </button>
-            <button id="btn-refresh" class="icon-btn" aria-label="동기화" title="새로고침">
-              <svg id="refresh-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.64 18.36A9 9 0 0 0 20 12M18.36 5.64A9 9 0 0 0 4 12"/></svg>
-            </button>
-            <button id="btn-settings" class="icon-btn" aria-label="설정" title="설정">
-              <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <button id="btn-settings" class="icon-btn" aria-label="설정" title="설정" type="button">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </button>
           </div>
         </div>
@@ -305,6 +299,19 @@
         <button id="settings-sheet-close" class="pill-mini" type="button">닫기</button>
       </div>
       <div class="sheet-body">
+        <!-- Display & Sync -->
+        <div class="settings-card">
+          <h3>화면 · 동기화</h3>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <span style="font-size:13px; font-weight:600;">글자 크기</span>
+            <div class="density-group">
+              <button id="btn-font-normal" type="button" class="density-btn">보통</button>
+              <button id="btn-font-large" type="button" class="density-btn">크게</button>
+            </div>
+          </div>
+          <button id="btn-settings-sync" type="button" class="btn btn-secondary btn-sm">Google 캘린더 지금 동기화</button>
+        </div>
+
         <!-- Connection Info -->
         <div class="settings-card">
           <h3>Google 캘린더 연동</h3>
