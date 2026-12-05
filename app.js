@@ -1421,11 +1421,6 @@
     }
   });
 
-  $("btn-demo").addEventListener("click", () => {
-    saveStoredConfig({ apiUrl: "", mode: "demo", calendarName: "가족 캘린더" });
-    enterMainApp();
-  });
-
   // Bootstrap
   function init() {
     loadPrefs();
@@ -1443,7 +1438,7 @@
 
     if (shareUrl && (!hasValidLiveAuth || stored.apiUrl !== shareUrl)) {
       showConnectScreen(shareUrl, true);
-    } else if (stored && (stored.mode === "demo" || hasValidLiveAuth)) {
+    } else if (hasValidLiveAuth) {
       state.config = stored;
       enterMainApp();
     } else {
