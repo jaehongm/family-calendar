@@ -727,7 +727,7 @@
     $(id).classList.remove("is-open");
   }
 
-  ["day-sheet", "event-sheet", "memo-sheet", "settings-sheet"].forEach(id => {
+  ["day-sheet", "event-sheet", "memo-sheet", "settings-sheet", "upload-sheet"].forEach(id => {
     $(id).addEventListener("click", (e) => {
       if (e.target === $(id)) closeSheet(id);
     });
@@ -1111,6 +1111,184 @@
     const prevUrl = state.config?.apiUrl || DEFAULT_API_URL;
     saveStoredConfig(null);
     showConnectScreen(prevUrl, false);
+  });
+
+  // 5) Handwritten Calendar Photo Upload Sheet
+  let selectedUploadFile = null;
+  let lastUploadedInfo = null;
+
+  function formatFileSize(bytes) {
+    if (!bytes) return "";
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+
+  function renderPendingUploads(items) {
+    const countEl = $("upload-pending-count");
+    const listEl = $("upload-pending-list");
+    if (!Array.isArray(items) || items.length === 0) {
+      countEl.textContent = "0장";
+      listEl.innerHTML = `<div>대기 중인 사진이 없습니다.</div>`;
+      return;
+    }
+    countEl.textContent = `${items.length}장`;
+    listEl.innerHTML = items.map(item => `
+      <div class="pending-item">
+        <div style="min-width:0; flex:1;">
+          <div style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</div>
+          <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(item.createdAt || "")}${item.size ? ` · ${formatFileSize(item.size)}` : ""}</div>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  async function refreshPendingUploads() {
+    $("upload-pending-count").textContent = "확인 중...";
+    try {
+      const res = await apiCall({ action: "listUploads" });
+      renderPendingUploads(res.pending || []);
+    } catch (_) {
+      $("upload-pending-count").textContent = "-";
+      $("upload-pending-list").innerHTML = `<div>목록을 불러오지 못했습니다. (Code.gs 업데이트 후 확인 가능)</div>`;
+    }
+  }
+
+  function resetUploadForm() {
+    selectedUploadFile = null;
+    $("upload-file-input").value = "";
+    $("upload-preview-img").src = "";
+    $("upload-preview-img").classList.add("hidden");
+    $("upload-placeholder").classList.remove("hidden");
+    $("upload-file-meta").classList.add("hidden");
+    $("upload-note").value = "";
+    $("upload-error").classList.add("hidden");
+    $("upload-done-box").classList.add("hidden");
+    $("btn-submit-upload").disabled = true;
+    $("btn-submit-upload").textContent = "Google Drive에 업로드하기";
+    $("upload-month").value = formatMonthKey(state.year, state.month);
+  }
+
+  function openUploadSheet() {
+    closeSheet("settings-sheet");
+    resetUploadForm();
+    openSheet("upload-sheet");
+    refreshPendingUploads();
+  }
+
+  function encodeHighResJpeg(file, maxSide = 3200, quality = 0.92) {
+    return new Promise((resolve, reject) => {
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          let w = img.naturalWidth;
+          let h = img.naturalHeight;
+          const longest = Math.max(w, h);
+          if (longest > maxSide) {
+            const scale = maxSide / longest;
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          URL.revokeObjectURL(objUrl);
+          const base64 = dataUrl.split(",")[1];
+          resolve({ base64, width: w, height: h, mimeType: "image/jpeg" });
+        } catch (err) {
+          URL.revokeObjectURL(objUrl);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        reject(new Error("이미지 파일을 읽을 수 없습니다. JPEG/PNG 사진을 선택해 주세요."));
+      };
+      img.src = objUrl;
+    });
+  }
+
+  $("btn-open-upload-memo").addEventListener("click", openUploadSheet);
+  $("btn-open-upload-settings").addEventListener("click", openUploadSheet);
+  $("upload-sheet-close").addEventListener("click", () => closeSheet("upload-sheet"));
+
+  $("upload-file-input").addEventListener("change", () => {
+    const file = $("upload-file-input").files && $("upload-file-input").files[0];
+    $("upload-error").classList.add("hidden");
+    $("upload-done-box").classList.add("hidden");
+    if (!file) {
+      selectedUploadFile = null;
+      $("btn-submit-upload").disabled = true;
+      return;
+    }
+    selectedUploadFile = file;
+    const previewUrl = URL.createObjectURL(file);
+    const imgEl = $("upload-preview-img");
+    imgEl.onload = () => URL.revokeObjectURL(previewUrl);
+    imgEl.src = previewUrl;
+    imgEl.classList.remove("hidden");
+    $("upload-placeholder").classList.add("hidden");
+    $("upload-file-meta").textContent = `선택됨: ${file.name} (${formatFileSize(file.size)})`;
+    $("upload-file-meta").classList.remove("hidden");
+    $("btn-submit-upload").disabled = false;
+  });
+
+  $("btn-submit-upload").addEventListener("click", async () => {
+    if (!selectedUploadFile) return;
+    const btn = $("btn-submit-upload");
+    const errEl = $("upload-error");
+    errEl.classList.add("hidden");
+    $("upload-done-box").classList.add("hidden");
+    btn.disabled = true;
+
+    try {
+      btn.textContent = "고화질 이미지 최적화 중...";
+      const encoded = await encodeHighResJpeg(selectedUploadFile, 3200, 0.92);
+
+      btn.textContent = "Google Drive에 업로드 중...";
+      const monthKey = $("upload-month").value || formatMonthKey(state.year, state.month);
+      const note = $("upload-note").value.trim();
+
+      const res = await apiCall({
+        action: "uploadPhoto",
+        dataBase64: encoded.base64,
+        mimeType: encoded.mimeType,
+        monthKey,
+        note
+      });
+
+      lastUploadedInfo = { monthKey, fileName: res.file?.name || "", note };
+      $("upload-done-desc").textContent =
+        `저장 파일: ${res.file?.name || "완료"} (${encoded.width}×${encoded.height}) · Google Drive calendar-inbox 폴더에 저장되었습니다.`;
+      $("upload-done-box").classList.remove("hidden");
+      renderPendingUploads(res.pending || []);
+
+      // Reset file selection so another photo can be uploaded cleanly if needed
+      selectedUploadFile = null;
+      $("upload-file-input").value = "";
+      showToast("달력 사진을 Drive에 업로드했습니다");
+    } catch (err) {
+      errEl.textContent = err.message || "업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+      errEl.classList.remove("hidden");
+      btn.disabled = false;
+    } finally {
+      btn.textContent = "Google Drive에 업로드하기";
+    }
+  });
+
+  $("btn-copy-request").addEventListener("click", async () => {
+    const mk = lastUploadedInfo?.monthKey || formatMonthKey(state.year, state.month);
+    const notePart = lastUploadedInfo?.note ? ` (참고: ${lastUploadedInfo.note})` : "";
+    const msg = `Google Drive calendar-inbox에 올라온 ${mk} 손글씨 달력 사진 확인해서 일정이랑 월간 메모 정리해줘${notePart}`;
+    try {
+      await navigator.clipboard.writeText(msg);
+      showToast("반영 요청 문구를 복사했습니다");
+    } catch (_) {
+      prompt("아래 문구를 복사해 전달하세요:", msg);
+    }
   });
 
   // Main UI Event Listeners

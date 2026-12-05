@@ -155,6 +155,15 @@ function doPost(e) {
       return jsonResponse({ ok: true, categories: cats });
     }
 
+    if (action === "uploadPhoto") {
+      var uploaded = uploadCalendarPhoto(props, body, authUser.email || "");
+      return jsonResponse({ ok: true, file: uploaded, pending: listPendingPhotos(props) });
+    }
+
+    if (action === "listUploads") {
+      return jsonResponse({ ok: true, pending: listPendingPhotos(props) });
+    }
+
     return jsonResponse({ ok: false, error: "unknown_action" });
   } catch (err) {
     return jsonResponse({
@@ -162,6 +171,83 @@ function doPost(e) {
       error: "server_error",
       message: String(err && err.message ? err.message : err)
     });
+  }
+}
+
+/* ==================== Calendar Photo Inbox (Google Drive) ==================== */
+
+function getOrCreateInboxFolder(props) {
+  var explicitId = (props.getProperty("UPLOAD_FOLDER_ID") || "").trim();
+  if (explicitId) {
+    return DriveApp.getFolderById(explicitId);
+  }
+
+  var parentFolder = null;
+  var configFileId = (props.getProperty("CONFIG_FILE_ID") || "").trim();
+  if (configFileId) {
+    var parents = DriveApp.getFileById(configFileId).getParents();
+    if (parents.hasNext()) parentFolder = parents.next();
+  }
+  if (!parentFolder) parentFolder = DriveApp.getRootFolder();
+
+  var existing = parentFolder.getFoldersByName("calendar-inbox");
+  if (existing.hasNext()) return existing.next();
+  return parentFolder.createFolder("calendar-inbox");
+}
+
+function uploadCalendarPhoto(props, body, uploaderEmail) {
+  var base64 = String(body.dataBase64 || "").trim();
+  if (!base64) throw new Error("업로드할 이미지 데이터가 비어 있습니다.");
+
+  var mimeType = String(body.mimeType || "image/jpeg").trim();
+  var monthKey = String(body.monthKey || "").trim();
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) {
+    monthKey = Utilities.formatDate(new Date(), DISPLAY_TZ, "yyyy-MM");
+  }
+  var note = String(body.note || "").trim();
+  var stamp = Utilities.formatDate(new Date(), DISPLAY_TZ, "yyyyMMdd_HHmmss");
+  var ext = mimeType === "image/png" ? "png" : "jpg";
+  var fileName = "calendar_" + monthKey + "_" + stamp + "." + ext;
+
+  var bytes = Utilities.base64Decode(base64);
+  var blob = Utilities.newBlob(bytes, mimeType, fileName);
+  var folder = getOrCreateInboxFolder(props);
+  var file = folder.createFile(blob);
+
+  var metaParts = ["target_month=" + monthKey];
+  if (uploaderEmail) metaParts.push("uploaded_by=" + uploaderEmail);
+  if (note) metaParts.push("note=" + note);
+  file.setDescription(metaParts.join("\n"));
+
+  return {
+    id: file.getId(),
+    name: file.getName(),
+    size: file.getSize(),
+    createdAt: Utilities.formatDate(file.getDateCreated(), DISPLAY_TZ, "yyyy-MM-dd HH:mm"),
+    note: note
+  };
+}
+
+function listPendingPhotos(props) {
+  try {
+    var folder = getOrCreateInboxFolder(props);
+    var it = folder.getFiles();
+    var items = [];
+    while (it.hasNext()) {
+      var f = it.next();
+      if (f.isTrashed()) continue;
+      items.push({
+        id: f.getId(),
+        name: f.getName(),
+        size: f.getSize(),
+        createdAt: Utilities.formatDate(f.getDateCreated(), DISPLAY_TZ, "yyyy-MM-dd HH:mm"),
+        description: f.getDescription() || ""
+      });
+    }
+    items.sort(function (a, b) { return b.createdAt.localeCompare(a.createdAt); });
+    return items.slice(0, 10);
+  } catch (_) {
+    return [];
   }
 }
 
