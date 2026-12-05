@@ -30,6 +30,14 @@ function doGet() {
   });
 }
 
+// Apps Script 편집기에서 1회 실행(▶)하여 Google Drive 권한 승인을 받는 헬퍼 함수
+function authorizeDrive() {
+  var id = (PropertiesService.getScriptProperties().getProperty("CONFIG_FILE_ID") || "").trim();
+  if (!id) throw new Error("스크립트 속성에 CONFIG_FILE_ID를 먼저 추가해 주세요.");
+  var file = DriveApp.getFileById(id);
+  Logger.log("Drive 권한 확인 완료: " + file.getName());
+}
+
 function doPost(e) {
   try {
     var raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
