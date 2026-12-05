@@ -1,16 +1,17 @@
 /**
- * Family Calendar - Google Apps Script Backend (Google Sign-In + 90-day Session Token)
+ * Family Calendar - Google Apps Script Backend (v2.1: Google Sign-In + Drive Config Sync)
  *
  * [Script Properties 설정 (프로젝트 설정 → 스크립트 속성)]
  *   CALENDAR_ID      : 연동할 Google Calendar ID (예: family...@group.calendar.google.com 또는 primary)
  *   GOOGLE_CLIENT_ID : Google Cloud OAuth 2.0 웹 클라이언트 ID (xxx.apps.googleusercontent.com)
  *   ALLOWED_EMAILS   : 접속 허용 Google 이메일 (쉼표 구분, 예: user1@gmail.com,user2@gmail.com)
+ *   CONFIG_FILE_ID   : (권장) 카테고리·월간 메모를 저장할 비공개 Google Drive JSON 파일 ID
  *   ACCESS_PIN       : (선택) 암호 로그인도 함께 쓸 경우에만 설정
  *   SESSION_SECRET   : (자동 생성) 최초 로그인 시 자동 발급되어 저장됩니다
  *
- * [웹 앱 배포 설정 (배포 → 새 배포 → 웹 앱)]
- *   다음 사용자 권한으로 실행 : 나 (본인 Google 계정)
- *   액세스 권한이 있는 사용자 : 모든 사용자 (내부에서 Google ID 토큰 + ALLOWED_EMAILS 검증)
+ * [웹 앱 배포 / 업데이트]
+ *   최초 배포 : 배포 → 새 배포 → 웹 앱 (실행: 나 / 액세스: 모든 사용자)
+ *   코드 수정 시 : 배포 → 배포 관리 → 수정(연필) → 버전: 새 버전 → 배포 (기존 URL 유지!)
  */
 
 var DISPLAY_TZ = "Asia/Seoul";
@@ -22,9 +23,10 @@ function doGet() {
   return jsonResponse({
     ok: true,
     service: "family-calendar-api",
-    version: "2.0.0",
+    version: "2.1.0",
     googleClientId: (props.getProperty("GOOGLE_CLIENT_ID") || "").trim(),
-    pinEnabled: Boolean((props.getProperty("ACCESS_PIN") || "").trim())
+    pinEnabled: Boolean((props.getProperty("ACCESS_PIN") || "").trim()),
+    driveConfigEnabled: Boolean((props.getProperty("CONFIG_FILE_ID") || "").trim())
   });
 }
 
@@ -57,6 +59,7 @@ function doPost(e) {
           message: "CALENDAR_ID에 해당하는 캘린더를 찾을 수 없습니다."
         });
       }
+      var loginStore = loadConfigStore(props);
       return jsonResponse({
         ok: true,
         sessionToken: loginResult.sessionToken,
@@ -64,7 +67,7 @@ function doPost(e) {
         name: loginResult.name,
         expiresAt: loginResult.expiresAt,
         calendarName: loginCal.getName(),
-        categories: loadCategories(props)
+        categories: loginStore.categories
       });
     }
 
@@ -84,11 +87,12 @@ function doPost(e) {
     }
 
     if (action === "ping") {
+      var pingStore = loadConfigStore(props);
       return jsonResponse({
         ok: true,
         email: authUser.email || "",
         calendarName: cal.getName(),
-        categories: loadCategories(props)
+        categories: pingStore.categories
       });
     }
 
@@ -100,13 +104,14 @@ function doPost(e) {
       }
       var monthKey = year + "-" + pad2(month);
       var events = listMonthEvents(cal, year, month);
+      var store = loadConfigStore(props);
       return jsonResponse({
         ok: true,
         monthKey: monthKey,
         calendarName: cal.getName(),
         events: events,
-        memos: loadMemos(props, monthKey),
-        categories: loadCategories(props),
+        memos: getMemosFromStore(props, store, monthKey),
+        categories: store.categories,
         syncedAt: new Date().toISOString()
       });
     }
@@ -132,13 +137,13 @@ function doPost(e) {
         return jsonResponse({ ok: false, error: "invalid_month_key" });
       }
       var items = Array.isArray(body.items) ? body.items : [];
-      props.setProperty("MEMO_" + mk, JSON.stringify(items));
+      saveMemosToStore(props, mk, items);
       return jsonResponse({ ok: true, monthKey: mk, memos: items });
     }
 
     if (action === "saveCategories") {
       var cats = Array.isArray(body.categories) ? body.categories : [];
-      props.setProperty("CATEGORIES_JSON", JSON.stringify(cats));
+      saveCategoriesToStore(props, cats);
       return jsonResponse({ ok: true, categories: cats });
     }
 
@@ -149,6 +154,107 @@ function doPost(e) {
       error: "server_error",
       message: String(err && err.message ? err.message : err)
     });
+  }
+}
+
+/* ==================== Drive / Properties Config Store ==================== */
+
+function loadConfigStore(props) {
+  var fileId = (props.getProperty("CONFIG_FILE_ID") || "").trim();
+  if (fileId) {
+    try {
+      var file = DriveApp.getFileById(fileId);
+      var text = file.getBlob().getDataAsString("UTF-8");
+      var parsed = JSON.parse(text || "{}");
+      return {
+        source: "drive",
+        fileId: fileId,
+        categories: Array.isArray(parsed.categories) && parsed.categories.length > 0 ? parsed.categories : null,
+        memos: parsed.memos && typeof parsed.memos === "object" ? parsed.memos : {}
+      };
+    } catch (err) {
+      throw new Error("Drive 설정 파일 읽기 실패: " + (err && err.message ? err.message : err));
+    }
+  }
+
+  return {
+    source: "properties",
+    fileId: "",
+    categories: loadCategoriesFromProps(props),
+    memos: null
+  };
+}
+
+function getMemosFromStore(props, store, monthKey) {
+  if (store.source === "drive") {
+    var arr = store.memos && store.memos[monthKey];
+    return Array.isArray(arr) ? arr : [];
+  }
+  return loadMemosFromProps(props, monthKey);
+}
+
+function saveMemosToStore(props, monthKey, items) {
+  var fileId = (props.getProperty("CONFIG_FILE_ID") || "").trim();
+  if (!fileId) {
+    props.setProperty("MEMO_" + monthKey, JSON.stringify(items));
+    return;
+  }
+  withScriptLock(function () {
+    var file = DriveApp.getFileById(fileId);
+    var text = file.getBlob().getDataAsString("UTF-8");
+    var data = {};
+    try { data = JSON.parse(text || "{}"); } catch (_) { data = {}; }
+    if (!data.memos || typeof data.memos !== "object") data.memos = {};
+    data.memos[monthKey] = items;
+    file.setContent(JSON.stringify(data, null, 2));
+  });
+}
+
+function saveCategoriesToStore(props, cats) {
+  var fileId = (props.getProperty("CONFIG_FILE_ID") || "").trim();
+  if (!fileId) {
+    props.setProperty("CATEGORIES_JSON", JSON.stringify(cats));
+    return;
+  }
+  withScriptLock(function () {
+    var file = DriveApp.getFileById(fileId);
+    var text = file.getBlob().getDataAsString("UTF-8");
+    var data = {};
+    try { data = JSON.parse(text || "{}"); } catch (_) { data = {}; }
+    data.categories = cats;
+    file.setContent(JSON.stringify(data, null, 2));
+  });
+}
+
+function withScriptLock(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function loadMemosFromProps(props, monthKey) {
+  var raw = props.getProperty("MEMO_" + monthKey);
+  if (!raw) return [];
+  try {
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function loadCategoriesFromProps(props) {
+  var raw = props.getProperty("CATEGORIES_JSON");
+  if (!raw) return null;
+  try {
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -207,7 +313,6 @@ function handleGoogleLogin(props, idToken) {
 }
 
 function authenticateRequest(props, body) {
-  // Prefer signed sessionToken from Google Sign-In
   var token = String(body.sessionToken || "").trim();
   if (token) {
     var secret = props.getProperty("SESSION_SECRET") || "";
@@ -221,7 +326,6 @@ function authenticateRequest(props, body) {
     };
   }
 
-  // Optional fallback: ACCESS_PIN (only if configured in Script Properties)
   var expectedPin = (props.getProperty("ACCESS_PIN") || "").trim();
   if (expectedPin && body.pin) {
     if (constantTimeEqual(String(body.pin), expectedPin)) {
@@ -443,28 +547,6 @@ function deleteCalendarEvent(cal, id) {
   var ev = cal.getEventById(String(id));
   if (!ev) throw new Error("이미 삭제되었거나 존재하지 않는 일정입니다.");
   ev.deleteEvent();
-}
-
-function loadMemos(props, monthKey) {
-  var raw = props.getProperty("MEMO_" + monthKey);
-  if (!raw) return [];
-  try {
-    var parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (_) {
-    return [];
-  }
-}
-
-function loadCategories(props) {
-  var raw = props.getProperty("CATEGORIES_JSON");
-  if (!raw) return null;
-  try {
-    var parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
-  } catch (_) {
-    return null;
-  }
 }
 
 function extractTag(desc) {
