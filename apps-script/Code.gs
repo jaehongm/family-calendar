@@ -1,5 +1,5 @@
 /**
- * Family Calendar - Google Apps Script Backend (v2.1: Google Sign-In + Drive Config Sync)
+ * Family Calendar - Google Apps Script Backend (v2.2: Google Sign-In + Drive Config Sync + Photo Inbox + No Default Reminders)
  *
  * [Script Properties 설정 (프로젝트 설정 → 스크립트 속성)]
  *   CALENDAR_ID      : 연동할 Google Calendar ID (예: family...@group.calendar.google.com 또는 primary)
@@ -23,7 +23,7 @@ function doGet() {
   return jsonResponse({
     ok: true,
     service: "family-calendar-api",
-    version: "2.1.0",
+    version: "2.2.0",
     googleClientId: (props.getProperty("GOOGLE_CLIENT_ID") || "").trim(),
     pinEnabled: Boolean((props.getProperty("ACCESS_PIN") || "").trim()),
     driveConfigEnabled: Boolean((props.getProperty("CONFIG_FILE_ID") || "").trim())
@@ -593,6 +593,7 @@ function createCalendarEvent(cal, data) {
     ev = cal.createEvent(title, st, et, opts);
   }
 
+  ev.removeAllReminders();
   return serializeEvent(ev, Session.getScriptTimeZone());
 }
 
@@ -633,6 +634,7 @@ function updateCalendarEvent(cal, data) {
     ev.setTime(st, et);
   }
 
+  ev.removeAllReminders();
   return serializeEvent(ev, Session.getScriptTimeZone());
 }
 
